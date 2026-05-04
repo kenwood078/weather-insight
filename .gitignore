@@ -1,0 +1,11 @@
+# IDE
+.idea/
+
+# Virtual environment
+.venv/
+
+# Python cache
+__pycache__/
+
+# Data directory (database)
+data/
