@@ -1,11 +1,31 @@
-# IDE
-.idea/
+# Python
+__pycache__/
+*.py[cod]
+*.so
 
 # Virtual environment
 .venv/
+venv/
+env/
 
-# Python cache
-__pycache__/
+# IDE
+.vscode/
+.idea/
 
-# Data directory (database)
+# OS files
+.DS_Store
+Thumbs.db
+
+# Environment variables
+.env
+
+# Данные (БД создаётся в volume, не храним локально)
 data/
+
+# Airflow
+logs/
+airflow.db
+airflow.cfg
+
+# Docker
+.dockerignore

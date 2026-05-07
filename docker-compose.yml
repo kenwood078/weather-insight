@@ -1,0 +1,112 @@
+services:
+  airflow-init:
+    build: .
+    container_name: airflow_init
+    environment:
+      - AIRFLOW__CORE__EXECUTOR=SequentialExecutor
+      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=sqlite:////opt/airflow/airflow.db
+      - AIRFLOW__CORE__FERNET_KEY=1iyOhDNi5XQYrJYkbqMHX9K-M20d1X0qJ-ZyK4dh50E=
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      - PYTHONPATH=/opt/airflow/project
+      - WEATHER_DB_PATH=/opt/airflow/project/data/weather.db
+    volumes:
+      - airflow_data:/opt/airflow
+      - ./dags:/opt/airflow/dags
+    command: >
+      bash -c "
+        airflow db init &&
+        airflow users create --username admin --firstname Admin --lastname User --role Admin --email admin@example.com --password admin &&
+        echo 'Initialization complete.'
+      "
+    restart: no
+
+  airflow-webserver:
+    build: .
+    container_name: airflow_webserver
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+    environment:
+      - AIRFLOW__CORE__EXECUTOR=SequentialExecutor
+      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=sqlite:////opt/airflow/airflow.db
+      - AIRFLOW__CORE__FERNET_KEY=1iyOhDNi5XQYrJYkbqMHX9K-M20d1X0qJ-ZyK4dh50E=
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      - PYTHONPATH=/opt/airflow/project
+      - WEATHER_DB_PATH=/opt/airflow/project/data/weather.db
+    volumes:
+      - airflow_data:/opt/airflow
+      - ./dags:/opt/airflow/dags
+      - .:/opt/airflow/project
+    ports:
+      - '8080:8080'
+    command: >
+      bash -c "
+        echo 'Waiting for DB...';
+        while [ ! -f /opt/airflow/airflow.db ]; do sleep 1; done;
+        airflow webserver
+      "
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  airflow-scheduler:
+    build: .
+    container_name: airflow_scheduler
+    depends_on:
+      airflow-webserver:
+        condition: service_healthy
+    environment:
+      - AIRFLOW__CORE__EXECUTOR=SequentialExecutor
+      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=sqlite:////opt/airflow/airflow.db
+      - AIRFLOW__CORE__FERNET_KEY=1iyOhDNi5XQYrJYkbqMHX9K-M20d1X0qJ-ZyK4dh50E=
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      - PYTHONPATH=/opt/airflow/project
+      - WEATHER_DB_PATH=/opt/airflow/project/data/weather.db
+    volumes:
+      - airflow_data:/opt/airflow
+      - ./dags:/opt/airflow/dags
+      - .:/opt/airflow/project
+    command: >
+      bash -c "
+        echo 'Waiting for DB...';
+        while [ ! -f /opt/airflow/airflow.db ]; do sleep 1; done;
+        airflow scheduler
+      "
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f 'airflow scheduler'"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  streamlit:
+    build: .
+    container_name: weather_streamlit
+    depends_on:
+      airflow-webserver:
+        condition: service_healthy
+    environment:
+      - WEATHER_DB_PATH=/opt/airflow/project/data/weather.db
+    volumes:
+      - airflow_data:/opt/airflow
+      - .:/opt/airflow/project
+    ports:
+      - '8501:8501'
+    command: >
+      bash -c "
+        echo 'Waiting for DB...';
+        while [ ! -f /opt/airflow/airflow.db ]; do sleep 1; done;
+        streamlit run /opt/airflow/project/app.py --server.port=8501 --server.address=0.0.0.0
+      "
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8501/_stcore/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+volumes:
+  airflow_data:

@@ -5,6 +5,7 @@ import numpy as np
 import plotly.express as px
 import plotly.graph_objects as go
 from datetime import timedelta
+import os
 
 # ---------- Конфигурация страницы ----------
 
@@ -17,19 +18,23 @@ st.set_page_config(
 
 # ---------- Функции и константы ----------
 
-DB_PATH = 'data/weather.db'
+# Путь к базе данных
+# DB_PATH = 'data/weather.db'
+DB_PATH = os.getenv("WEATHER_DB_PATH", "data/weather.db")
 
-WEATHER_METRICS = ['avg_temp', 'total_precip', 'avg_wind']
+WEATHER_METRICS = ['avg_temp', 'total_precip', 'avg_wind', 'comfort_index']
 
 METRIC_LABELS = {
 	'avg_temp': 'Температура, °C',
 	'total_precip': 'Количество осадков, мм',
-	'avg_wind': 'Скорость ветра, м/с'
+	'avg_wind': 'Скорость ветра, м/с',
+	'comfort_index': 'Индекс комфорта, у.е.'
 }
 METRIC_SHORT_NAMES = {
 	'avg_temp': 'Температура',
 	'total_precip': 'Количество осадков',
 	'avg_wind': 'Скорость ветра',
+	'comfort_index': 'Индекс комфорта'
 }
 
 PLOT_TEMPLATE = 'plotly_white'
@@ -43,7 +48,7 @@ def load_data():
 	conn.close()
 	return df
 
-
+@st.cache_data(show_spinner='Предобработка данных...')
 def preprocess_missing_data(df: pl.DataFrame) -> pl.DataFrame:
 	"""
 	Предобработка DataFrame: очистка, восстановление пропусков.
@@ -79,10 +84,10 @@ def preprocess_missing_data(df: pl.DataFrame) -> pl.DataFrame:
 		city_df = city_df.drop_nulls(subset=WEATHER_METRICS)
 
 		# Восстановление is_rainy из осадков
-		rain_threshold = 0.1
+		rain_threshold = 1.0
 		city_df = city_df.with_columns(
 			pl.when(pl.col('is_rainy').is_null() & pl.col('total_precip').is_not_null())
-			.then((pl.col('total_precip') >= rain_threshold).cast(pl.Int64))
+			.then((pl.col('total_precip') >= rain_threshold).cast(pl.Int8))
 			.otherwise(pl.col('is_rainy'))
 			.alias('is_rainy')
 		)
@@ -283,6 +288,25 @@ def plot_is_rainy_by_city(df: pl.DataFrame) -> go.Figure:
 	fig.update_layout(showlegend=False, template=PLOT_TEMPLATE)
 	return fig
 
+@st.cache_data(show_spinner='Построение графика...')
+def plot_comfort_index_by_city(df: pl.DataFrame) -> go.Figure:
+	"""Столбчатая диаграмма среднего индекса комфорта по городам"""
+	avg_df = (
+		df.group_by('city')
+		.agg(pl.col('comfort_index').mean().round(1))
+		.sort('city')
+	)
+	fig = px.bar(
+		avg_df,
+		x='city',
+		y='comfort_index',
+		color='city',
+		title='Средний уровень комфорта по городам (чем выше — тем комфортнее)',
+		labels={'comfort_index': METRIC_LABELS['comfort_index'], 'city': 'Город'},
+	)
+	fig.update_layout(showlegend=False, template=PLOT_TEMPLATE)
+	return fig
+
 
 @st.cache_data(show_spinner='Построение графика...')
 def plot_scatter_matrix(df: pl.DataFrame) -> go.Figure:
@@ -470,21 +494,22 @@ def plot_multicity_forecast(
 def main():
 	"""Точка входа в приложение. Организует загрузку данных и интерфейс анализа."""
 	st.title('🌦️ WeatherInsight: Погодные тренды')
-	if 'df' not in st.session_state:
-		try:
-			df = load_data()
-			# Приведение столбца 'date' к формату datetime
-			df = df.with_columns(
-				pl.col('date').str.strptime(pl.Date, format='%Y-%m-%d %H:%M:%S')
-			)
-			# Предобработка пропущенных данных(null)
-			df = preprocess_missing_data(df).sort('date')
-			st.session_state.df = df
-		except Exception as e:
-			st.error(f'❌ Не удалось загрузить и обработать данные. '
-			         f'Убедитесь, что база данных существует и доступна. '
-			         f'Ошибка: {e}')
-			st.stop()
+	with st.spinner('Загрузка и подготовка данных...'):
+		if 'df' not in st.session_state:
+			try:
+				df = load_data()
+				# Приведение столбца 'date' к формату datetime
+				df = df.with_columns(
+					pl.col('date').str.strptime(pl.Date, format='%Y-%m-%d %H:%M:%S')
+				)
+				# Предобработка пропущенных данных(null)
+				df = preprocess_missing_data(df).sort('date')
+				st.session_state.df = df
+			except Exception as e:
+				st.error(f'❌ Не удалось загрузить и обработать данные. '
+						 f'Убедитесь, что база данных существует и доступна. '
+						 f'Ошибка: {e}')
+				st.stop()
 
 	# Локальная ссылка на исходный DataFrame для виджетов фильтрации
 	df = st.session_state.df
@@ -537,9 +562,7 @@ def main():
 
 	# ===== Вкладка 1: Предварительный просмотр и модификация =====
 	with tab1:
-		filtered_df = st.session_state.filtered_df
-
-		if filtered_df.is_empty():
+		if st.session_state.filtered_df.is_empty():
 			st.warning('Нет данных для отображения при выбранных фильтрах.')
 		else:
 			col1, col2 = st.columns([2, 1])
@@ -590,7 +613,7 @@ def main():
 					[10, 20, 50],
 					index=0,
 					key='page_size')
-				total_pages = max(1, (len(filtered_df) + page_size - 1) // page_size)  # округление вверх
+				total_pages = max(1, (len(st.session_state.filtered_df) + page_size - 1) // page_size)  # округление вверх
 				page_number = container.number_input(
 					'Страница',
 					min_value=1,
@@ -599,11 +622,11 @@ def main():
 					key='page_number'
 				)
 				start = (page_number - 1) * page_size
-				displayed_rows = min(page_size, len(filtered_df) - start)
+				displayed_rows = min(page_size, len(st.session_state.filtered_df) - start)
 
 			# Сортировка работает по клику на заголовок столбца в st.dataframe
 			st.dataframe(
-				filtered_df.slice(start, page_size),
+				st.session_state.filtered_df.slice(start, page_size),
 				use_container_width=True,
 				height=get_table_height(displayed_rows)
 			)
@@ -611,9 +634,7 @@ def main():
 
 	# ===== Вкладка 2: Разведочный анализ данных (EDA) =====
 	with tab2:
-		filtered_df = st.session_state.filtered_df
-
-		if filtered_df.is_empty():
+		if st.session_state.filtered_df.is_empty():
 			st.warning('Нет данных для отображения при выбранных фильтрах.')
 		else:
 			with st.expander('Графики распределения признаков', expanded=True):
@@ -629,35 +650,36 @@ def main():
 				col1, col2 = st.columns(2)
 				with col1:
 					for metric in WEATHER_METRICS:
-						fig = plot_distribution(filtered_df, metric, bins)
+						fig = plot_distribution(st.session_state.filtered_df, metric, bins)
 						st.plotly_chart(fig, use_container_width=True)
 				with col2:
 					for metric in WEATHER_METRICS:
-						fig = plot_box(filtered_df, metric)
+						fig = plot_box(st.session_state.filtered_df, metric)
 						st.plotly_chart(fig, use_container_width=True)
 
 			with st.expander('Графики сравнения погодных показателей между городами',
 			                 expanded=True):
 				col1, col2 = st.columns(2)
 				with col1:
-					fig = plot_avg_temp_by_city(filtered_df)
+					fig = plot_avg_temp_by_city(st.session_state.filtered_df)
 					st.plotly_chart(fig, use_container_width=True)
-					fig = plot_avg_wind_by_city(filtered_df)
+					fig = plot_avg_wind_by_city(st.session_state.filtered_df)
 					st.plotly_chart(fig, use_container_width=True)
 				with col2:
-					fig = plot_total_precip_by_city(filtered_df)
+					fig = plot_total_precip_by_city(st.session_state.filtered_df)
 					st.plotly_chart(fig, use_container_width=True)
-					fig = plot_is_rainy_by_city(filtered_df)
+					fig = plot_is_rainy_by_city(st.session_state.filtered_df)
 					st.plotly_chart(fig, use_container_width=True)
 
-				fig = plot_scatter_matrix(filtered_df)
+				fig = plot_comfort_index_by_city(st.session_state.filtered_df)
+				st.plotly_chart(fig, use_container_width=True)
+
+				fig = plot_scatter_matrix(st.session_state.filtered_df)
 				st.plotly_chart(fig, use_container_width=True)
 
 	# ===== Вкладка 3: Временные ряды и прогнозирование =====
 	with tab3:
-		filtered_df = st.session_state.filtered_df
-
-		if filtered_df.is_empty():
+		if st.session_state.filtered_df.is_empty():
 			st.warning('Нет данных для отображения при выбранных фильтрах.')
 		else:
 			selected_metric = st.selectbox(
@@ -665,7 +687,7 @@ def main():
 				WEATHER_METRICS,
 				key='weather_metric'
 			)
-			fig = plot_time_series(filtered_df, selected_metric)
+			fig = plot_time_series(st.session_state.filtered_df, selected_metric)
 			st.plotly_chart(fig, use_container_width=True)
 
 			st.subheader('📈 Прогнозирование на основе метода скользящей средней')
@@ -683,7 +705,7 @@ def main():
 				7,
 				key='forecast_horizon')
 			fig = plot_multicity_forecast(
-				filtered_df,
+				st.session_state.filtered_df,
 				select_city,
 				selected_metric,
 				smoothing_window,

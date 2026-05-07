@@ -1,0 +1,12 @@
+# HTTP-клиент
+requests==2.33.1
+
+# Аналитика
+pandas==3.0.2
+polars==1.40.0
+pyarrow==24.0.0
+numpy==2.4.4
+
+# Web
+streamlit==1.56.0
+plotly==6.7.0
