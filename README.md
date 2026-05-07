@@ -38,7 +38,7 @@
 ## 🚀 Быстрый старт (Docker)
 
 1. **Установите Docker** и **Docker Compose** (или Docker Desktop).
-2. **Склонируйте репозиторий**:
+2. **Клонируйте репозиторий**:
    ```bash
    git clone https://github.com/kenwood078/weather-insight.git
    cd weather-insight
